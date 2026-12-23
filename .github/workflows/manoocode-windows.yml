@@ -1,0 +1,95 @@
+name: ManooCode Windows
+
+# Builds the ManooCode desktop app (rebranded OpenCode, MIT) for Windows and
+# uploads the setup .exe as a workflow artifact. Nothing is published or
+# released automatically; download the artifact from the workflow run page.
+#
+# Identity notes:
+# - OPENCODE_RUNE_BUILD_CHANNEL=local plus the hard-disabled updater
+#   auto-check (features/updater/src/lib.rs) keep this fork from checking
+#   for or downloading upstream OpenCode updates.
+# - The bundled opencode-cli is the official upstream CLI, pinned by version
+#   below; packages/desktop/scripts/fetch-cli.mjs verifies its SHA-512
+#   against npm registry metadata before staging it.
+# - The setup is unsigned (no code-signing certificate), so Windows
+#   SmartScreen will warn on first run.
+
+on:
+  push:
+    branches: [manoocode]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "ManooCode version"
+        required: true
+        default: "0.1.0"
+      cli_version:
+        description: "Pinned upstream opencode-cli version to bundle"
+        required: true
+        default: "2.6.7"
+      arch:
+        description: "Windows architecture"
+        required: true
+        type: choice
+        options: [x64, arm64]
+        default: x64
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  OPENCODE_NO_PGO: "1"
+  OPENCODE_RUNE_VERSION: ${{ inputs.version || '0.1.0' }}
+  OPENCODE_RUNE_BUILD_CHANNEL: local
+  OPENCODE_RUNE_WINDOW_TITLE: ManooCode
+  OPENCODE_RUNE_BUNDLE_ID: app.manoocode.desktop
+  OPENCODE_RUNE_URL_SCHEME: manoocode
+  OPENCODE_CLI_VERSION: ${{ inputs.cli_version || '2.6.7' }}
+  MANOOCODE_ARCH: ${{ inputs.arch || 'x64' }}
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Decode ManooCode artwork (stored as .b64 text in the repo)
+        shell: pwsh
+        run: |
+          $dir = "packages/desktop/apps/desktop/assets/manoocode"
+          Get-ChildItem "$dir/*.b64" | ForEach-Object {
+            $out = Join-Path $dir ($_.Name -replace '\.b64$','')
+            [IO.File]::WriteAllBytes($out, [Convert]::FromBase64String((Get-Content $_.FullName -Raw)))
+            Write-Host "decoded $out"
+          }
+
+      - name: Install Rust toolchain (packages/desktop/rust-toolchain.toml)
+        working-directory: packages/desktop
+        shell: bash
+        run: |
+          rustup toolchain install
+          if [ "$MANOOCODE_ARCH" = "arm64" ]; then rustup target add aarch64-pc-windows-msvc; fi
+
+      - name: Stamp crate version
+        working-directory: packages/desktop
+        shell: bash
+        run: apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+
+      - name: Build and package ManooCode (upstream packaging script)
+        working-directory: packages/desktop
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\manoocode-out" | Out-Null
+          apps/installer/scripts/package.ps1 -Out "$env:RUNNER_TEMP\manoocode-out" -Arch $env:MANOOCODE_ARCH -Profile release-thin
+
+      - name: Upload ManooCode setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: manoocode-windows-${{ env.MANOOCODE_ARCH }}
+          path: ${{ runner.temp }}/manoocode-out/*
+          if-no-files-found: error
+          retention-days: 14
