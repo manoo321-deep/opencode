@@ -164,7 +164,7 @@
   "desktop.documentsFolderUsage": "OpenCode таны Documents хавтас дахь файлуудыг тэнд нээсэн төсөл болон ажиллуулсан командуудад ашигладаг.",
   "desktop.downloadsFolderUsage": "OpenCode таны Downloads хавтас дахь файлуудыг тэнд нээсэн төсөл болон ажиллуулсан командуудад ашигладаг.",
   "desktop.menu.actualSize": "Бодит хэмжээ",
-  "desktop.menu.app": "OpenCode",
+  "desktop.menu.app": "ManooCode",
   "desktop.menu.ariaLabel": "OpenCode цэс",
   "desktop.menu.back": "Буцах",
   "desktop.menu.closeWindow": "Цонхыг хаах",
