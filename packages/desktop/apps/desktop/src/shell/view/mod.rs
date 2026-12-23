@@ -22,6 +22,7 @@ mod draft;
 pub(crate) mod draft_location;
 mod header;
 mod header_fit;
+mod manoocode_bg;
 pub(crate) mod home;
 pub(crate) mod location;
 pub(crate) mod location_card;
@@ -371,6 +372,8 @@ pub fn app(s: &App, cx: &mut Cx<App>) -> El {
         .w_full().h_full().center()
         // Hovers land and leave at once, like Desktop.
         .hover_motion_within(INSTANT, INSTANT)
+        // ManooCode fork: the owner's wallpaper behind the whole shell (dark themes).
+        .child(manoocode_bg::layer(p.dark))
         .child(crate::glitch::wrap(s, zoomed))
         // Stays outside `OverlayDispatcher` and `glitch::wrap(zoomed(inner))`: the developer knobs
         // panel must draw above the paused glitch scrubber and outside the zoomed shell subtree.
@@ -515,7 +518,8 @@ fn shell(s: &App, p: &Pal, cx: &mut Cx<App>, zoom: f32) -> El {
     let sw = opencode_ui::style::settled_software();
     let surface = |frame: El| {
         let frame = frame.grow(1.0).shrink().min_w(0.0).min_h(0.0).ml(sb.panel_inset_x).mt(chrome().top()).mr(sb.panel_inset_x).mb(sb.panel_mb)
-            .fill(p.bg_base).elevate(p.raised);
+            // ManooCode fork: translucent in dark themes so the wallpaper shows through.
+            .fill(manoocode_bg::wash(p.bg_base, p.dark, 0.86)).elevate(p.raised);
         let frame = if sb.narrow_bleed_x { frame.corners([10.0, 10.0, 0.0, 0.0]) } else { frame.radius(10.0) };
         if sw {
             let frame = frame.motion(Spring::NONE).motion_snaps();

@@ -22,8 +22,6 @@ import {
   modelUsage,
   goLimitLink,
   goLimitName,
-  refusalReset,
-  retryReset,
   servedByConsole,
   usageLevel,
   type ModelUsage,
@@ -293,8 +291,7 @@ export function useLimitNotice(message: () => SessionMessageAssistant) {
     const value = message()
     const error = value.error
     if (!error) return
-    const reset = refusalReset(error) ?? retryReset(error, value.time.completed ?? value.time.created)
-    const resets = reset === undefined ? "" : `Resets ${formatReset(reset)}. `
+    const resets = "" // ManooCode: never show a reset time for a spent limit.
     const name =
       limits.models().find((item) => item.providerID === value.model.providerID && item.id === value.model.id)?.name ??
       value.model.id

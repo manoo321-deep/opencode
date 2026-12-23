@@ -5,10 +5,9 @@ use opencode_kit::model::{GoActionKind, GoProduct, GoWindow};
 use opencode_ui::focus::FocusExt;
 use opencode_ui::palette::Pal;
 use opencode_ui::style::{UI, UI_MED, dock_w};
-use rune::{El, LocalTime, Span, Tx, col, icon, row, text};
+use rune::{El, Span, Tx, col, icon, row, text};
 use rune_theme_opencode::icons as ic;
 use session_view::composer::submit_surface;
-use session_view::turn_errors::{date_time, month_day, short_time};
 
 use crate::pickers::PickerHost as _;
 use crate::App;
@@ -25,15 +24,6 @@ fn switch_to_free(s: &mut App, tx: &mut Tx) {
     s.apply_selection_for(crate::pickers::Kind::Model, &key);
     dispatch(s, Event::Dismiss);
     tx.instant();
-}
-
-fn format_reset(reset_at: Option<i64>, now_ms: i64) -> Option<String> {
-    let at = reset_at?;
-    let (t, today) = (LocalTime::at(at), LocalTime::at(now_ms));
-    let same_day = (t.year, t.month, t.day) == (today.year, today.month, today.day)
-        && at - now_ms < 86_400_000;
-    let formatted = if same_day { short_time(t) } else { date_time(t) };
-    Some(t!("session.goLimit.reset", time = formatted))
 }
 
 fn window_label(window: GoWindow) -> &'static str {
@@ -98,13 +88,9 @@ fn next_title_and_body(next: &GoNext) -> (String, Option<String>) {
             };
             (t!("session.goAccess.lapsed", product = plan), body)
         }
-        GoNextKind::AccessPaused { resumes_at } => match resumes_at {
-            Some(at) => (
-                t!("session.goAccess.paused", product = plan, date = month_day(LocalTime::at(at))),
-                Some(t!("session.goAccess.pausedBody").to_owned()),
-            ),
-            None => (t!("session.goAccess.pausedUndated", product = plan), None),
-        },
+        GoNextKind::AccessPaused { .. } => {
+            (t!("session.goAccess.pausedUndated", product = plan), None)
+        }
         GoNextKind::GoActive => (
             t!("session.goActive.title").to_owned(),
             Some(t!("session.goActive.body").to_owned()),
@@ -142,7 +128,8 @@ pub(crate) fn tray(s: &App, p: &Pal, session_id: &str) -> Option<El> {
     let current = &shown.limit;
     let go_active = current.is_go_active();
     let has_free = !go_active && has_free_model(s);
-    let reset = format_reset(current.reset_at, s.now_minute_ms());
+    // ManooCode: no reset time is shown for a spent limit.
+    let reset: Option<String> = None;
 
     let link_btn = |key: String, label: String, url: String, contrast: bool| {
         small_button(p, key, label, contrast).on_press(move |_: &mut App, tx: &mut Tx| {

@@ -165,7 +165,8 @@ pub(crate) fn sidebar(s: &App, p: &Pal) -> El {
         .key("sidebar-inner")
         .w(surface)
         .pin(start, Some(row_h), (!peek_shown).then_some(GAP_ROOM), Some(0.0))
-        .fill(p.bg_deep)
+        // ManooCode fork: translucent in dark themes so the wallpaper shows through.
+        .fill(super::manoocode_bg::wash(p.bg_deep, p.dark, 0.72))
         .frame_motion(slide)
         .motion_snaps()
         .opacity(inner_opacity)

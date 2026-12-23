@@ -426,7 +426,7 @@ impl App {
             && (self.showing_transcript_directly(sid)
                 || (done.child_summary && self.shows_transcript(sid)));
         if ty == "session.step.failed" {
-            changed |= crate::free_limit::on_step_failed(self, data);
+            changed |= crate::free_limit::on_step_failed(self, sid, data);
             if matches!(&*self.route, Route::Session { id, .. } if id.as_str() == sid) {
                 changed |= crate::connect::on_step_failed(self, data);
                 changed |= crate::rewind::limit_recall::recall_on_limit(self, sid, data);

@@ -201,6 +201,15 @@ impl App {
     }
 
     fn send_prompt(&mut self, mode: SubmitMode, origin: PromptOrigin<'_>, tx: &mut Tx) {
+        // ManooCode: a session whose agent limit ran out is stopped — no further
+        // sends in it (draft stays put) until its model changes. The limit is
+        // respected, never retried around.
+        if let Route::Session { id, .. } = &*self.route
+            && crate::free_limit::session_ended(self, id)
+        {
+            crate::status_toast::say(self, "الليمت خلص · Limit reached", "الشات ده وقف. غيّر الموديل أو افتح شات جديد. · This chat has stopped. Switch model or start a new chat.");
+            return;
+        }
         let clear_draft = !matches!(origin, PromptOrigin::Comment(_));
         let alternate = mode == SubmitMode::Alternate;
         // Held, not dropped, while the session still opens (`submit.rs`).

@@ -120,11 +120,8 @@ const DEFAULT_BUILD: BuildInfo = BuildInfo {
     channel: "local",
     version: "0.0.0",
     commit: None,
-    product_name: match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-        Some(ch) if matches!(ch.as_bytes(), b"stable") => "OpenCode",
-        Some(ch) if matches!(ch.as_bytes(), b"beta") => "OpenCode (Rune) Beta",
-        _ => "OpenCode Dev",
-    },
+    // ManooCode fork: default product name (see MANOOCODE.md).
+    product_name: "ManooCode",
 };
 
 /// Registers the host build identity, updates directory, error formatter, and quit-consent hook.
@@ -163,7 +160,13 @@ pub fn default_plain_error(e: &str) -> String {
 }
 
 pub fn auto_check_enabled() -> bool {
-    AUTO_CHECK_PREF.load(Ordering::Acquire)
+    // ManooCode fork: the upstream updater feed (opencode.ai/update) would
+    // replace ManooCode with upstream OpenCode, so auto-check stays off
+    // until ManooCode has its own update feed (see MANOOCODE.md and
+    // MANOOCODE_SAFETY_AUDIT.md). The stored preference is kept for merge
+    // compatibility but deliberately not honored.
+    let _ = AUTO_CHECK_PREF.load(Ordering::Acquire);
+    false
 }
 
 pub fn install_on_quit_enabled() -> bool {

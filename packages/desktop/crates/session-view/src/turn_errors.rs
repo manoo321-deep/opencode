@@ -3,7 +3,7 @@
 //! `session-retry.tsx`, `timeline-separator.tsx`).
 //!
 //! An error is a warning mark and its message, or for a spent allowance or budget one muted
-//! line saying when it comes back, with Switch model for a budget. While the server waits to try
+//! plain line (ManooCode shows no reset time), with Switch model for a budget. While the server waits to try
 //! a step again, the turn's tail says what failed and counts down to the next attempt in place
 //! (`timeline::tail`, from [`retry_copy_for`]).
 
@@ -95,34 +95,21 @@ pub fn budget_time(t: LocalTime) -> String {
     opencode_i18n::date::format(opencode_i18n::date::Style::MonthDayTimeZone, moment(t))
 }
 
-fn reset_time(at: i64, now: i64) -> String {
-    let (t, today) = (LocalTime::at(at), LocalTime::at(now));
-    let same_day = (t.year, t.month, t.day) == (today.year, today.month, today.day) && at - now < 86_400_000;
-    if same_day { short_time(t) } else { date_time(t) }
-}
-
 /// What a limit's row says, at `now` (epoch ms), with its action for a budget.
-pub fn limit_copy(kind: Limit, at: Option<i64>, now: i64) -> (String, Option<&'static str>) {
+pub fn limit_copy(kind: Limit, _at: Option<i64>, _now: i64) -> (String, Option<&'static str>) {
     use opencode_i18n::t;
     match kind {
-        Limit::Free | Limit::Go => {
-            let go = kind == Limit::Go;
-            let title = if go { t!("ui.sessionTurn.goLimit.title") } else { t!("ui.sessionTurn.freeLimit.title") };
-            let Some(at) = at.filter(|_| go) else { return (title.to_owned(), None) };
-            (t!("ui.sessionTurn.goLimit.lineReset", time = reset_time(at, now)), None)
-        }
+        // ManooCode: a spent limit reads as one plain line — no daily-messages
+        // wording and no reset time. The session itself stops (see
+        // `free_limit::session_ended` in the desktop app).
+        Limit::Free => ("الليمت خلص · Limit reached".to_owned(), None),
+        Limit::Go => (t!("ui.sessionTurn.goLimit.title").to_owned(), None),
         Limit::Budget => (
-            match at {
-                Some(at) => t!("ui.sessionTurn.budgetLimit.all", time = budget_time(LocalTime::at(at))),
-                None => t!("ui.sessionTurn.budgetLimit.allUntilReset").to_owned(),
-            },
+            "Workspace budget reached · free models still work".to_owned(),
             Some(t!("ui.sessionTurn.budgetLimit.useFreeModel")),
         ),
         Limit::ModelBudget => (
-            match at {
-                Some(at) => t!("ui.sessionTurn.budgetLimit.models", time = budget_time(LocalTime::at(at))),
-                None => t!("ui.sessionTurn.budgetLimit.modelsUntilReset").to_owned(),
-            },
+            "Model budget reached".to_owned(),
             Some(t!("ui.sessionTurn.budgetLimit.switchModel")),
         ),
     }
@@ -334,14 +321,9 @@ fn go_access_line(meta: &GoAccessMeta) -> String {
         }
         GoAccessKind::Ended => opencode_i18n::t!("ui.sessionTurn.goAccess.ended", product = product),
         GoAccessKind::Lapsed => opencode_i18n::t!("ui.sessionTurn.goAccess.lapsed", product = product),
-        GoAccessKind::Paused => match meta.reset_at {
-            Some(at) => opencode_i18n::t!(
-                "ui.sessionTurn.goAccess.paused",
-                product = product,
-                date = month_day(LocalTime::at(at))
-            ),
-            None => opencode_i18n::t!("ui.sessionTurn.goAccess.pausedUndated", product = product),
-        },
+        GoAccessKind::Paused => {
+            opencode_i18n::t!("ui.sessionTurn.goAccess.pausedUndated", product = product)
+        }
     }
 }
 
@@ -415,19 +397,11 @@ pub(crate) fn step_error_impl<S: TimelineHost>(s: &S, p: &Pal, failure: Option<&
                 Some(window) => {
                     let product = go_product_name(meta.product);
                     let window = go_window_label(window);
-                    match at {
-                        Some(at) => opencode_i18n::t!(
-                            "ui.sessionTurn.goLimit.lineWindowReset",
-                            window = window,
-                            time = reset_time(at, s.now_minute_ms()),
-                            product = product
-                        ),
-                        None => opencode_i18n::t!(
-                            "ui.sessionTurn.goLimit.titleWindow",
-                            window = window,
-                            product = product
-                        ),
-                    }
+                    opencode_i18n::t!(
+                        "ui.sessionTurn.goLimit.titleWindow",
+                        window = window,
+                        product = product
+                    )
                 }
                 None => limit_copy(kind, at, s.now_minute_ms()).0,
             };

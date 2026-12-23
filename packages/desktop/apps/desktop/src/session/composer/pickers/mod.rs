@@ -92,6 +92,7 @@ impl PickerHost for App {
     fn picker_changed(&mut self, scope: &str) {
         saved::save(self, scope);
         crate::go_limit::on_model_changed(self, scope);
+        crate::free_limit::clear_session(self, scope);
         if self.picker_scope() == scope {
             crate::attachments::stage_incompatible_audio(self);
         }

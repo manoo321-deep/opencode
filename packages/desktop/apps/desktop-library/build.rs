@@ -29,7 +29,11 @@ fn main() {
     let version = env("OPENCODE_RUNE_VERSION").or_else(|| env("CARGO_PKG_VERSION")).unwrap_or_default();
     // The windows' icon is the library's too: `launch::apply_app_icon` names resource 1, and each
     // window loads it from the module the window code is in, which is this library, not the exe.
-    let icon = std::path::PathBuf::from(env("CARGO_MANIFEST_DIR").unwrap_or_default()).join(if env("OPENCODE_RUNE_BUILD_CHANNEL").as_deref() == Some("stable") { "../desktop/assets/icon-prod/icon.ico" } else { "../desktop/assets/icon-dev/icon.ico" });
+    // ManooCode fork: prefer the owner's icon when dropped in (assets/manoocode/README.md).
+    let manifest_dir = std::path::PathBuf::from(env("CARGO_MANIFEST_DIR").unwrap_or_default());
+    let manoocode_icon = manifest_dir.join("../desktop/assets/manoocode/icon.ico");
+    println!("cargo:rerun-if-changed={}", manoocode_icon.display());
+    let icon = if manoocode_icon.exists() { manoocode_icon } else { manifest_dir.join(if env("OPENCODE_RUNE_BUILD_CHANNEL").as_deref() == Some("stable") { "../desktop/assets/icon-prod/icon.ico" } else { "../desktop/assets/icon-dev/icon.ico" }) };
     if let Err(e) = win_install::resources::embed_library(&icon, "opencode-desktop.dll", &version, &title, &title, win_install::PUBLISHER) {
         panic!("{e}");
     }

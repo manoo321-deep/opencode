@@ -1,26 +1,27 @@
-//! Free limit reached panel (`packages/app/src/session/composer/free-limit-panel.tsx`,
-//! `anomalyco/opencode#63531`).
+//! ManooCode limit-ended panel (adapted from upstream's free-limit panel,
+//! `packages/app/src/session/composer/free-limit-panel.tsx`).
 //!
-//! A `provider.free-limit` refusal from any session shows this panel over the composer until the
-//! next send or a paid provider is connected. OpenCode Console jitters a free-tier refusal's
-//! `retry-after` on purpose, so it is no reset time: the panel names none, persists nothing and
-//! never locks the composer.
+//! Owner rule: no "you've used your daily messages / resets at …" notice and no
+//! subscribe/connect upsell. When the agent's limit is actually exhausted
+//! (`provider.free-limit`, `provider.go-limit`, `provider.budget-limit` or
+//! `provider.model-budget-limit`), that session stops: further sends in it are
+//! blocked (see `session_ended` and the guard in `session/inbox/send.rs`) and
+//! this plain panel sits over the composer. Switching the session's model (or
+//! connecting a provider) clears the stop; a new session is unaffected. The
+//! provider limit itself is fully respected — nothing here retries, rotates
+//! accounts/keys, or otherwise works around a quota.
 
-use opencode_ui::focus::FocusExt;
-
-use opencode_i18n::t;
 use opencode_kernel::{Feature, KernelBuilder, Slot};
 use opencode_kit::servers::ServerKey;
 use opencode_ui::palette::{Elevate as _, Pal};
 use opencode_ui::style::{UI, UI_MED, dock_w};
-use rune::{El, Tx, col, row, text};
+use rune::{El, col, text};
 use serde_json::Value;
-use session_view::composer::{RADIUS, composer_fill, submit_surface};
+use session_view::composer::{RADIUS, composer_fill};
 
 use crate::servers::runtime::same_peer_key;
 use crate::{App, Route};
 
-const GO_URL: &str = "https://opencode.ai/go";
 /// `MAX_RETRY_AFTER_MS` (`usage-exceeded-dialogs.tsx:21`): 45 days.
 const MAX_RETRY_AFTER_MS: i64 = 45 * 86_400_000;
 
@@ -30,6 +31,9 @@ pub(crate) static FREE_LIMIT: Slot<FreeLimit> = Slot::new();
 pub struct FreeLimit {
     /// Servers where a `provider.free-limit` refusal is currently shown.
     hit: Vec<ServerKey>,
+    /// Sessions whose agent limit is exhausted: sends are blocked until the
+    /// session's model changes or a provider is connected.
+    ended: Vec<(ServerKey, String)>,
 }
 
 impl FreeLimit {
@@ -53,48 +57,111 @@ pub fn limit_reset_at(created_ms: i64, retry_after_ms: Option<i64>) -> Option<i6
     created_ms.checked_add(delay)
 }
 
-/// Records a `provider.free-limit` step failure from any session (`free-limit-panel.tsx:28-34`).
-pub(crate) fn on_step_failed(s: &mut App, data: &Value) -> bool {
-    if data["error"]["type"].as_str() != Some("provider.free-limit") {
-        return false;
-    }
-    let server = s.checkout.active_untracked();
-    if s.kernel.slots.untracked(&FREE_LIMIT).has(server) {
-        return false;
-    }
-    let server = server.clone();
-    s.kernel.slots.get_mut(&FREE_LIMIT).hit.push(server);
-    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-    crate::location_missing::split::lazy::maybe_schedule_background_load(s);
-    true
+/// Error kinds that mean the agent's limit is actually exhausted.
+fn is_limit_exhausted(kind: Option<&str>) -> bool {
+    matches!(
+        kind,
+        Some(
+            "provider.free-limit"
+                | "provider.go-limit"
+                | "provider.budget-limit"
+                | "provider.model-budget-limit"
+        )
+    )
 }
 
-/// Hides the panel once the user sends again.
+/// Records a limit-exhausted step failure: the session stops (ManooCode rule
+/// above) and, for the free tier, the plain panel shows over the composer.
+pub(crate) fn on_step_failed(s: &mut App, session_id: &str, data: &Value) -> bool {
+    let kind = data["error"]["type"].as_str();
+    if !is_limit_exhausted(kind) {
+        return false;
+    }
+    let server = s.checkout.active_untracked().clone();
+    let mut changed = false;
+    if !session_id.is_empty() && !session_ended(s, session_id) {
+        s.kernel
+            .slots
+            .get_mut(&FREE_LIMIT)
+            .ended
+            .push((server.clone(), session_id.to_owned()));
+        changed = true;
+    }
+    if kind == Some("provider.free-limit") && !s.kernel.slots.untracked(&FREE_LIMIT).has(&server) {
+        s.kernel.slots.get_mut(&FREE_LIMIT).hit.push(server);
+        changed = true;
+    }
+    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+    if changed {
+        crate::location_missing::split::lazy::maybe_schedule_background_load(s);
+    }
+    changed
+}
+
+/// Whether `session_id`'s chat is stopped because its agent limit ran out.
+pub(crate) fn session_ended(s: &App, session_id: &str) -> bool {
+    let server = s.checkout.active_untracked();
+    s.kernel
+        .slots
+        .untracked(&FREE_LIMIT)
+        .ended
+        .iter()
+        .any(|(srv, id)| id == session_id && same_peer_key(srv, server))
+}
+
+/// Reopens a stopped session (its model changed, so a different limit applies).
+pub(crate) fn clear_session(s: &mut App, session_id: &str) {
+    if !session_ended(s, session_id) {
+        return;
+    }
+    let server = s.checkout.active_untracked().clone();
+    s.kernel
+        .slots
+        .get_mut(&FREE_LIMIT)
+        .ended
+        .retain(|(srv, id)| !(id == session_id && same_peer_key(srv, &server)));
+}
+
+/// Hides the free-tier panel once the user sends again. A stopped session
+/// stays stopped — sending elsewhere does not reopen it.
 pub(crate) fn on_send(s: &mut App) {
     let server = s.checkout.active_untracked().clone();
-    forget_server(s, &server);
+    if s.kernel.slots.try_untracked(&FREE_LIMIT).is_some_and(|f| f.has(&server)) {
+        s.kernel
+            .slots
+            .get_mut(&FREE_LIMIT)
+            .hit
+            .retain(|k| !same_peer_key(k, &server));
+    }
 }
 
 /// Clears any recorded free-limit refusal for `server` (or an aliased peer).
 pub(crate) fn forget_server(app: &mut App, server: &ServerKey) {
-    if !app.kernel.slots.try_untracked(&FREE_LIMIT).is_some_and(|f| f.has(server)) {
+    if !app
+        .kernel
+        .slots
+        .try_untracked(&FREE_LIMIT)
+        .is_some_and(|f| f.has(server) || f.ended.iter().any(|(srv, _)| same_peer_key(srv, server)))
+    {
         return;
     }
-    let hit = &mut app.kernel.slots.get_mut(&FREE_LIMIT).hit;
-    hit.retain(|k| !same_peer_key(k, server));
-    if hit.is_empty() {
-        *hit = Vec::new();
+    let slot = app.kernel.slots.get_mut(&FREE_LIMIT);
+    slot.hit.retain(|k| !same_peer_key(k, server));
+    if slot.hit.is_empty() {
+        slot.hit = Vec::new();
     }
+    slot.ended.retain(|(srv, _)| !same_peer_key(srv, server));
 }
 
 /// Whether the panel shows over a session's composer (`region.tsx:613-620`).
 pub(crate) fn shown(s: &App) -> bool {
-    let Route::Session { server, .. } = &*s.route else {
+    let Route::Session { server, id } = &*s.route else {
         return false;
     };
     let active = !s.dock_shown()
-        && s.kernel.slots.get(&FREE_LIMIT).has(server)
-        && !s.composer_ext.pickers.has_paid_provider();
+        && (session_ended(s, id)
+            || (s.kernel.slots.get(&FREE_LIMIT).has(server)
+                && !s.composer_ext.pickers.has_paid_provider()));
     #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
     if active {
         crate::location_missing::split::lazy::ensure_free_limit_loading(s);
@@ -113,41 +180,7 @@ pub(crate) fn panel(p: &Pal) -> El {
 }
 
 pub(crate) fn panel_ready(p: &Pal) -> El {
-    let subscribe_label = t!("session.freeLimit.subscribe");
-    let connect_label = t!("session.freeLimit.connect");
-
-    let subscribe = row()
-        .key("session-free-limit-subscribe")
-        .role("button")
-        .label_static(subscribe_label)
-        .h(28.0)
-        .px(11.0)
-        .center()
-        .radius(6.0)
-        .hover(p.hover)
-        .press(p.pressed)
-        .focus_inset(p)
-        .on_press(|s: &mut App, tx: &mut Tx| {
-            crate::open_in::open_external(tx, GO_URL);
-            s.open_connect(Some("opencode"), false, tx);
-        })
-        .child(text(subscribe_label).font(UI_MED.features("\"tnum\"")).color(p.text));
-
-    let connect = submit_surface(
-        row()
-            .key("session-free-limit-connect")
-            .role("button")
-            .label_static(connect_label)
-            .h(28.0)
-            .px(11.0)
-            .center()
-            .radius(6.0),
-        p,
-        true,
-    )
-    .on_press(|s: &mut App, tx: &mut Tx| s.open_connect(None, false, tx))
-    .child(text(connect_label).font(UI_MED.features("\"tnum\"")).color(p.q.submit_text));
-
+    // ManooCode: one plain line, no daily/reset wording, no upsell buttons.
     col()
         .key("session-free-limit")
         .role("status")
@@ -158,7 +191,6 @@ pub(crate) fn panel_ready(p: &Pal) -> El {
         .fill(composer_fill(p))
         .elevate(p.raised)
         .padding(8.0)
-        .gap(16.0)
         .child(
             col()
                 .w_full()
@@ -166,10 +198,15 @@ pub(crate) fn panel_ready(p: &Pal) -> El {
                 .pl(6.0)
                 .pr(4.0)
                 .pt(4.0)
-                .child(text(t!("session.freeLimit.title")).font(UI_MED).color(p.text))
-                .child(text(t!("session.freeLimit.noReset")).font(UI.features("\"tnum\"")).color(p.muted).wrap()),
+                .pb(4.0)
+                .child(text("الليمت خلص · Limit reached").font(UI_MED).color(p.text))
+                .child(
+                    text("الشات ده وقف. غيّر الموديل أو افتح شات جديد عشان تكمل. · This chat has stopped. Switch model or start a new chat to continue.")
+                        .font(UI)
+                        .color(p.muted)
+                        .wrap(),
+                ),
         )
-        .child(row().w_full().justify_end().center_y().gap(6.0).child(subscribe).child(connect))
 }
 
 /// Kernel feature registration for the Free Limit Reached panel.

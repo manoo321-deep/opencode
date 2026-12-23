@@ -44,12 +44,17 @@ fn main() {
     let title = env("OPENCODE_RUNE_WINDOW_TITLE").unwrap_or_else(|| win_install::default_name(channel.as_deref()).into());
     let version = env("OPENCODE_RUNE_VERSION").or_else(|| env("CARGO_PKG_VERSION")).unwrap_or_default();
     let dir = PathBuf::from(env("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let (icon, file_name) = if channel.as_deref() == Some("stable") {
-        ("../desktop/assets/icon-prod/icon.ico", "opencode-setup.exe")
+    // ManooCode fork: prefer the owner's icon when dropped in (assets/manoocode/README.md).
+    let manoocode_icon = dir.join("../desktop/assets/manoocode/icon.ico");
+    println!("cargo:rerun-if-changed={}", manoocode_icon.display());
+    let icon = if manoocode_icon.exists() {
+        manoocode_icon
+    } else if channel.as_deref() == Some("stable") {
+        dir.join("../desktop/assets/icon-prod/icon.ico")
     } else {
-        ("../desktop/assets/icon-dev/icon.ico", "opencode-dev-setup.exe")
+        dir.join("../desktop/assets/icon-dev/icon.ico")
     };
-    let icon = dir.join(icon);
+    let file_name = "manoocode-setup.exe";
     let manifest = dir.join("setup.manifest");
     let description = format!("{title} Setup");
     let resources = win_install::resources::Resources::new(&icon, &manifest, file_name, &version).names(&description, &title, win_install::PUBLISHER);
